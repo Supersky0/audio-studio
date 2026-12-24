@@ -1,14 +1,62 @@
 <!doctype html>
 <html lang="th">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#090d14" />
-    <meta name="description" content="Audio Studio — private, browser-based audio converter." />
-    <title>Audio Studio — Local Audio Converter</title>
-  </head>
-  <body>
-    <div id="app"></div>
-    <script type="module" src="/src/main.js"></script>
-  </body>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#090d18" />
+  <meta name="description" content="Audio Studio — แปลงไฟล์เสียงส่วนตัว รองรับหลายรูปแบบและประมวลผลได้ทั้งในเครื่องและเซิร์ฟเวอร์" />
+  <title>Audio Studio — Audio Converter</title>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <a class="brand" href="#top" aria-label="Audio Studio home"><span class="brand-mark">◖</span><span>audio<span class="brand-light">studio</span><small>PERSONAL AUDIO WORKSPACE</small></span></a>
+      <nav><a class="nav-active" href="#converter">Converter</a><a href="#features">Features</a><a href="#privacy">Privacy</a></nav>
+      <div class="top-right"><span class="engine-pill"><i></i> HYBRID ENGINE</span><button id="themeToggle" class="icon-btn" title="Toggle theme" aria-label="Toggle theme">☼</button></div>
+    </header>
+    <main id="top">
+      <section class="hero">
+        <div class="eyebrow"><span></span> YOUR AUDIO, YOUR WORKFLOW</div>
+        <h1>Make every sound<br/><em>work for you.</em></h1>
+        <p>แปลงไฟล์เสียงได้ง่าย รวดเร็ว และเป็นส่วนตัว<br class="desktop"/> เลือกประมวลผลในเครื่องหรือส่งไปยังเซิร์ฟเวอร์ของคุณเอง</p>
+        <div class="hero-meta"><span>✦ 15+ AUDIO FORMATS</span><span>✦ BATCH CONVERSION</span><span>✦ PRIVATE BY DESIGN</span></div>
+      </section>
+      <section class="workspace" id="converter">
+        <div class="section-heading"><div><span class="section-kicker">WORKSPACE / 01</span><h2>Audio converter</h2></div><span class="local-badge"><i></i> Ready to convert</span></div>
+        <div class="workspace-grid">
+          <div class="main-panel">
+            <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="เลือกหรือลากไฟล์เสียงมาวาง">
+              <input id="fileInput" type="file" multiple hidden accept="audio/*,video/mp4,.mp3,.wav,.m4a,.aac,.flac,.ogg,.opus,.wma,.aiff,.aif,.amr,.ac3,.mp2,.caf,.webm,.mp4" />
+              <div class="upload-icon"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 32V7m0 0L14 17M24 7l10 10M8 29v10a3 3 0 003 3h26a3 3 0 003-3V29"/></svg></div>
+              <h3>Drop your audio files here</h3><p>ลากไฟล์มาวาง หรือเลือกจากอุปกรณ์ของคุณ</p>
+              <button class="primary-btn" id="browseBtn">Browse files <span>↗</span></button>
+              <div class="upload-foot">MP3 · WAV · M4A · FLAC · AAC · OGG · OPUS <span>สูงสุดตามหน่วยความจำของเบราว์เซอร์</span></div>
+            </div>
+            <div class="queue-head"><div><span class="section-kicker">YOUR FILES</span><h3>Conversion queue <span id="fileCount" class="count">0</span></h3></div><button id="clearBtn" class="text-btn">Clear all ×</button></div>
+            <div id="emptyQueue" class="empty-queue"><span>♫</span><div><b>Your queue is empty</b><small>ไฟล์ที่เพิ่มจะแสดงที่นี่</small></div></div>
+            <div id="fileList" class="file-list"></div>
+            <div class="queue-actions"><div id="queueSummary" class="queue-summary">ยังไม่มีไฟล์ในคิว</div><div class="queue-buttons"><button id="zipBtn" class="zip-btn" disabled>↓ ZIP</button><button id="convertBtn" class="convert-btn" disabled>Convert files <span>→</span></button></div></div>
+          </div>
+          <aside class="settings-panel">
+            <div class="settings-title"><div><span class="section-kicker">CONFIGURATION / 02</span><h3>Output settings</h3></div><span class="sliders-icon">☷</span></div>
+            <label class="field-label" for="format">Convert to</label>
+            <div class="select-wrap"><select id="format"><option value="mp3">MP3 <small>— Universal</small></option><option value="wav">WAV — Uncompressed</option><option value="m4a">M4A — Apple / AAC</option><option value="aac">AAC — Advanced Audio</option><option value="flac">FLAC — Lossless</option><option value="ogg">OGG — Vorbis</option><option value="opus">OPUS — Efficient</option><option value="aiff">AIFF — Studio</option><option value="wma">WMA — Windows</option><option value="amr">AMR — Voice</option><option value="ac3">AC3 — Surround</option><option value="mp2">MP2 — Broadcast</option><option value="caf">CAF — Core Audio</option><option value="webm">WEBM — Audio</option><option value="mka">MKA — Matroska Audio</option></select><span>⌄</span></div>
+            <div class="field-row"><div><label class="field-label" for="bitrate">Audio bitrate</label><div class="select-wrap"><select id="bitrate"><option>Auto</option><option>64</option><option>96</option><option>128</option><option>160</option><option>192</option><option>224</option><option>256</option><option selected>320</option></select><span>⌄</span></div></div><div><label class="field-label" for="sampleRate">Sample rate</label><div class="select-wrap"><select id="sampleRate"><option value="0">Auto</option><option value="22050">22.05 kHz</option><option value="44100" selected>44.1 kHz</option><option value="48000">48 kHz</option><option value="96000">96 kHz</option></select><span>⌄</span></div></div></div>
+            <label class="field-label" for="channels">Audio channels</label><div class="select-wrap"><select id="channels"><option value="0">Auto</option><option value="1">Mono</option><option value="2" selected>Stereo</option></select><span>⌄</span></div>
+            <div class="advanced-head"><span class="section-kicker">ADVANCED</span><span class="optional">OPTIONAL</span></div>
+            <label class="check-row"><input id="normalize" type="checkbox"/><span class="custom-check"></span><span><b>Normalize audio</b><small>ปรับระดับความดังให้สม่ำเสมอ</small></span></label>
+            <div class="field-row trim-row"><div><label class="field-label" for="startAt">Start (sec)</label><input id="startAt" class="text-input" type="number" min="0" step="0.1" placeholder="0"/></div><div><label class="field-label" for="endAt">End (sec)</label><input id="endAt" class="text-input" type="number" min="0" step="0.1" placeholder="Full"/></div></div>
+            <div class="engine-box"><div class="engine-top"><span class="engine-dot"></span><b>Hybrid processing</b><span class="auto-tag">AUTO</span></div><p>ไฟล์เล็กประมวลผลในเบราว์เซอร์ ไฟล์ใหญ่ใช้ Audio Worker ที่คุณตั้งค่าเอง</p><label class="field-label" for="workerUrl">Your Audio Worker URL</label><input id="workerUrl" class="text-input" type="url" placeholder="https://your-worker.example.com"/><small class="hint">ไม่บังคับ · ใช้เมื่อไฟล์เกิน 50 MB หรือเลือก Server mode</small></div>
+            <div class="privacy-note"><span>♢</span><p><b>Privacy first</b><br/>ไฟล์จะไม่ถูกส่งออกจากเครื่อง เว้นแต่คุณเปิดใช้ Audio Worker</p></div>
+          </aside>
+        </div>
+      </section>
+      <section class="features" id="features"><div class="section-heading"><div><span class="section-kicker">BUILT FOR EVERYDAY AUDIO</span><h2>More than conversion.</h2></div></div><div class="feature-grid"><article><span>01 / FORMAT</span><div class="feature-icon">♫</div><h3>15+ formats</h3><p>รองรับรูปแบบเสียงยอดนิยม ตั้งแต่ MP3 ไปจนถึง FLAC และ OPUS</p></article><article><span>02 / WORKFLOW</span><div class="feature-icon">▤</div><h3>Batch processing</h3><p>เพิ่มหลายไฟล์ แปลงต่อเนื่อง และดาวน์โหลดทั้งหมดเป็น ZIP</p></article><article><span>03 / CONTROL</span><div class="feature-icon">⌘</div><h3>Fine-tune output</h3><p>ควบคุม bitrate, sample rate, channels และการปรับเสียง</p></article><article><span>04 / PRIVACY</span><div class="feature-icon">⬡</div><h3>Your files stay yours</h3><p>เลือกประมวลผลในเครื่อง หรือใช้เซิร์ฟเวอร์ที่คุณควบคุมเอง</p></article></div></section>
+      <section class="privacy-section" id="privacy"><div><span class="section-kicker">AUDIO STUDIO / PRIVACY</span><h2>Your files.<br/><em>Your control.</em></h2></div><p>Audio Studio ไม่มีระบบเก็บไฟล์บนคลาวด์ของผู้ให้บริการรายนี้ การประมวลผลในเครื่องจะทำงานบนอุปกรณ์ของคุณ ส่วนโหมดเซิร์ฟเวอร์จะส่งไฟล์ไปยัง URL ของ Audio Worker ที่คุณกำหนดเท่านั้น</p></section>
+    </main>
+    <footer><a class="brand footer-brand" href="#top"><span class="brand-mark">◖</span><span>audio<span class="brand-light">studio</span><small>PERSONAL AUDIO WORKSPACE</small></span></a><span>Made for your sound. © <span id="year"></span></span><a href="#top">Back to top ↑</a></footer>
+    <div id="toast" class="toast" role="status"></div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
 </html>

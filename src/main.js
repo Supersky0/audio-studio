@@ -1,57 +1,131 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
-import { toBlobURL } from '@ffmpeg/util';
+import { fetchFile, toBlobURL } from '@ffmpeg/util';
 import JSZip from 'jszip';
 import './style.css';
 
-const formats = ['mp3','wav','m4a','aac','flac','ogg','opus','wma','aiff','amr','ac3','m4r','mp2','oga','caf'];
-const mime = {mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',aac:'audio/aac',flac:'audio/flac',ogg:'audio/ogg',opus:'audio/opus',wma:'audio/x-ms-wma',aiff:'audio/aiff',amr:'audio/amr',ac3:'audio/ac3',m4r:'audio/mp4',mp2:'audio/mpeg',oga:'audio/ogg',caf:'audio/x-caf'};
-const $ = (s) => document.querySelector(s);
-let ffmpeg, loaded = false, files = [], busy = false;
-const state = {format:'mp3', bitrate:'192k', sampleRate:'44100', channels:'2', mode:'cbr', normalize:false, trimStart:'', trimEnd:''};
+const $ = (id) => document.getElementById(id);
+const state = { files: [], ffmpeg: null, loading: null, busy: false };
+const MAX_LOCAL_BYTES = 50 * 1024 * 1024;
+const formats = ['mp3','wav','m4a','aac','flac','ogg','opus','aiff','wma','amr','ac3','mp2','caf','webm','mka'];
+const mime = {mp3:'audio/mpeg',wav:'audio/wav',m4a:'audio/mp4',aac:'audio/aac',flac:'audio/flac',ogg:'audio/ogg',opus:'audio/opus',aiff:'audio/aiff',wma:'audio/x-ms-wma',amr:'audio/amr',ac3:'audio/ac3',mp2:'audio/mpeg',caf:'audio/x-caf',webm:'audio/webm',mka:'audio/x-matroska'};
+const encoders = {mp3:'libmp3lame',wav:'pcm_s16le',m4a:'aac',aac:'aac',flac:'flac',ogg:'libvorbis',opus:'libopus',aiff:'pcm_s16be',wma:'wmav2',amr:'libopencore_amrnb',ac3:'ac3',mp2:'mp2',caf:'pcm_s16le',webm:'libopus',mka:'libopus'};
+const ext = (name) => (name.split('.').pop() || '').toLowerCase();
+const fmtSize = (n) => n < 1024*1024 ? `${(n/1024).toFixed(0)} KB` : `${(n/1024/1024).toFixed(1)} MB`;
+const safeName = (s) => s.replace(/[\\/:*?"<>|]+/g,'_').replace(/\.[^.]+$/,'');
+const toast = (msg) => { const el=$('toast'); el.textContent=msg; el.classList.add('show'); clearTimeout(toast.timer); toast.timer=setTimeout(()=>el.classList.remove('show'),2800); };
 
-$('#app').innerHTML = `
-<header class="topbar"><a class="brand" href="#"><span class="brand-icon"><i data-lucide="audio-waveform"></i></span><span>audio<span class="brand-accent">studio</span><small>LOCAL AUDIO WORKSPACE</small></span></a><div class="top-actions"><span class="privacy"><b></b> PRIVATE PROCESSING</span><button class="icon-btn" id="aboutBtn" title="About"><i data-lucide="shield-check"></i></button></div></header>
-<main class="shell"><section class="hero"><div class="eyebrow"><span></span> ALL-IN-ONE AUDIO CONVERTER</div><h1>Make your audio<br><em>sound better.</em></h1><p>แปลงไฟล์เสียงได้ง่าย ๆ ในเบราว์เซอร์ของคุณ<br>ไฟล์ต้นฉบับไม่ถูกอัปโหลดไปยังเซิร์ฟเวอร์</p></section>
-<section class="workspace"><div class="workspace-head"><div><div class="section-kicker">01 / IMPORT</div><h2>เพิ่มไฟล์เสียง</h2></div><span class="file-count" id="fileCount">0 FILES</span></div>
-<div class="dropzone" id="dropzone"><input id="fileInput" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.ogg,.opus,.wma,.aiff,.amr,.ac3,.m4r,.mp2,.oga,.caf" multiple hidden><div class="upload-icon"><i data-lucide="upload-cloud"></i></div><h3>ลากไฟล์เสียงมาวางที่นี่</h3><p>หรือ <button class="text-btn" id="browseBtn">เลือกไฟล์จากอุปกรณ์</button></p><div class="support">MP3 · WAV · M4A · FLAC · AAC · OGG · OPUS และอื่น ๆ</div></div>
-<div class="file-list" id="fileList"></div>
-<div class="settings"><div class="workspace-head settings-title"><div><div class="section-kicker">02 / CONFIGURE</div><h2>ตั้งค่าการแปลง</h2></div><span class="hint">ปรับแต่งคุณภาพเสียง</span></div><div class="setting-grid"><label class="field"><span>รูปแบบไฟล์ปลายทาง</span><select id="format">${formats.map(f=>`<option value="${f}" ${f==='mp3'?'selected':''}>${f.toUpperCase()}</option>`).join('')}</select></label><label class="field"><span>Audio bitrate</span><select id="bitrate"><option value="96k">96 kbps</option><option value="128k">128 kbps</option><option value="160k">160 kbps</option><option value="192k" selected>192 kbps</option><option value="256k">256 kbps</option><option value="320k">320 kbps</option></select></label><label class="field"><span>Sample rate</span><select id="sampleRate"><option value="22050">22050 Hz</option><option value="32000">32000 Hz</option><option value="44100" selected>44100 Hz</option><option value="48000">48000 Hz</option><option value="96000">96000 Hz</option></select></label><label class="field"><span>Channels</span><select id="channels"><option value="1">Mono</option><option value="2" selected>Stereo</option></select></label></div>
-<div class="advanced"><label class="toggle"><input type="checkbox" id="normalize"><span class="switch"></span><span><b>Normalize audio</b><small>ปรับระดับความดังให้สม่ำเสมอ</small></span></label><div class="trim"><span class="trim-label">TRIM (OPTIONAL)</span><label>เริ่ม <input id="trimStart" type="number" min="0" step="0.1" placeholder="0"/> <small>วินาที</small></label><label>สิ้นสุด <input id="trimEnd" type="number" min="0" step="0.1" placeholder="เต็มไฟล์"/> <small>วินาที</small></label></div></div>
-<div class="action-row"><div class="engine-status" id="engineStatus"><span class="status-dot"></span><span>Engine ยังไม่เริ่มทำงาน</span></div><button class="convert-btn" id="convertBtn" disabled><i data-lucide="audio-lines"></i> Convert audio <i data-lucide="arrow-right"></i></button></div><div class="progress-wrap" id="progressWrap" hidden><div class="progress-meta"><span id="progressLabel">กำลังเตรียม Engine...</span><b id="progressPct">0%</b></div><div class="progress-track"><span id="progressBar"></span></div></div></div>
-</section><section class="result-panel" id="resultPanel" hidden><div class="result-head"><div><div class="section-kicker">03 / EXPORT</div><h2>ไฟล์ที่แปลงแล้ว</h2></div><button class="zip-btn" id="zipBtn"><i data-lucide="archive"></i> ดาวน์โหลดทั้งหมด ZIP</button></div><div id="resultList"></div></section>
-<section class="trust"><div><i data-lucide="lock-keyhole"></i><b>ไฟล์อยู่ในอุปกรณ์ของคุณ</b><span>การแปลงทำงานในเบราว์เซอร์</span></div><div><i data-lucide="zap"></i><b>ไม่ต้องสมัครสมาชิก</b><span>ไม่มีการจำกัดจำนวนไฟล์จากบัญชี</span></div><div><i data-lucide="monitor-smartphone"></i><b>ใช้งานได้หลายอุปกรณ์</b><span>แนะนำ Chrome หรือ Edge รุ่นใหม่</span></div></section>
-<footer> AUDIO STUDIO <span>·</span> LOCAL EDITION <span class="foot-right">MADE FOR YOUR WORKFLOW</span></footer></main>
-<div class="toast" id="toast"></div><dialog id="aboutDialog"><button class="dialog-close" id="closeDialog">×</button><div class="dialog-icon"><i data-lucide="shield-check"></i></div><h2>Private by design.</h2><p>Audio Studio ใช้ FFmpeg WebAssembly ประมวลผลไฟล์ภายในเบราว์เซอร์ ไฟล์เสียงของคุณจะไม่ถูกส่งไปยังเซิร์ฟเวอร์ของ Audio Studio ทั้งนี้การโหลดตัวประมวลผลครั้งแรกต้องใช้อินเทอร์เน็ต</p><button class="dialog-ok" id="okDialog">เข้าใจแล้ว</button></dialog>`;
-
-function icons(){
-  const shapes={
-    'audio-waveform':'<path d="M2 10v4m4-8v12m4-15v18m4-13v8m4-12v16m4-10v4"/>',
-    'shield-check':'<path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/>',
-    'upload-cloud':'<path d="M12 16V4m-4 4 4-4 4 4"/><path d="M20 16.5A4.5 4.5 0 0 0 18 8h-1.3A7 7 0 1 0 5 17"/><path d="M8 16h8"/>',
-    'file-audio':'<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6m-10 4v6m4-8v6"/>',
-    'x':'<path d="m18 6-12 12M6 6l12 12"/>', 'audio-lines':'<path d="M2 10v4m4-8v12m4-15v18m4-13v8m4-12v16m4-10v4"/>',
-    'arrow-right':'<path d="M5 12h14m-7-7 7 7-7 7"/>','check':'<path d="m5 12 4 4L19 6"/>',
-    'archive':'<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v11h14V9m-7 4v4m-2-4h4"/>',
-    'download':'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4m4-5 5 5 5-5m-5 5V3"/>',
-    'lock-keyhole':'<rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3"/>',
-    'zap':'<path d="m13 2-3 8h7l-6 12 2-9H6l7-11Z"/>',
-    'monitor-smartphone':'<rect x="2" y="3" width="14" height="12" rx="2"/><path d="M8 19h2m-5 0h8m-4-4v4"/><rect x="17" y="8" width="5" height="12" rx="1"/>',
-    'settings':'<circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.6a8 8 0 0 1-1.7 1l-.3 1.8h-2.8l-.3-1.8a8 8 0 0 1-1.7-1l-1.7.6-1.4-2.4 1.4-1.1a7 7 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.6a8 8 0 0 1 1.7-1l.3-1.8h2.8l.3 1.8a8 8 0 0 1 1.7 1l1.7-.6 1.4 2.4-1.4 1.1a7 7 0 0 1 0 2Z"/>'
-  };
-  document.querySelectorAll('[data-lucide]').forEach(el=>{const name=el.getAttribute('data-lucide');el.innerHTML=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes[name]||shapes['audio-waveform']}</svg>`;el.removeAttribute('data-lucide')});
+function addFiles(list) {
+  const accepted = [...list].filter(f => formats.includes(ext(f.name)) || ['mp4','mov','mkv','webm'].includes(ext(f.name)) || f.type.startsWith('audio/'));
+  const rejected = list.length - accepted.length;
+  for (const file of accepted) state.files.push({ id: crypto.randomUUID(), file, status:'Ready', progress:0, result:null, error:null });
+  if (rejected) toast(`${rejected} ไฟล์ไม่ใช่รูปแบบที่รองรับ`);
+  render();
 }
-function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),3200)}
-function esc(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function fmtSize(n){return n<1024*1024?(n/1024).toFixed(0)+' KB':(n/1024/1024).toFixed(2)+' MB'}
-function addFiles(list){for(const f of list){if(!f.type.startsWith('audio/')&&!/\.(mp3|wav|m4a|aac|flac|ogg|opus|wma|aiff|amr|ac3|m4r|mp2|oga|caf)$/i.test(f.name)){toast('ข้ามไฟล์ที่ไม่ใช่ไฟล์เสียง: '+f.name);continue}if(files.some(x=>x.file.name===f.name&&x.file.size===f.size))continue;files.push({id:crypto.randomUUID(),file:f,status:'ready',output:null,error:null})}renderFiles()}
-function renderFiles(){$('#fileCount').textContent=`${files.length} FILE${files.length===1?'':'S'}`;$('#convertBtn').disabled=!files.some(x=>x.status==='ready')||busy;$('#fileList').innerHTML=files.map(x=>`<div class="file-row"><div class="file-type"><i data-lucide="file-audio"></i></div><div class="file-info"><b>${esc(x.file.name)}</b><small>${fmtSize(x.file.size)} · ${x.file.type||'audio file'}</small></div><span class="file-state ${x.status}">${x.status==='ready'?'READY':x.status==='done'?'DONE':x.status==='error'?'ERROR':'WAITING'}</span><button class="remove-btn" data-remove="${x.id}" title="Remove"><i data-lucide="x"></i></button></div>`).join('');icons()}
-const dz=$('#dropzone');dz.addEventListener('click',e=>{if(e.target.closest('button'))return;$('#fileInput').click()});$('#browseBtn').onclick=()=>$('#fileInput').click();$('#fileInput').onchange=e=>{addFiles(e.target.files);e.target.value=''};
-for(const ev of ['dragenter','dragover'])dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.add('drag')});for(const ev of ['dragleave','drop'])dz.addEventListener(ev,e=>{e.preventDefault();dz.classList.remove('drag')});dz.addEventListener('drop',e=>addFiles(e.dataTransfer.files));
-$('#fileList').addEventListener('click',e=>{const b=e.target.closest('[data-remove]');if(!b||busy)return;files=files.filter(x=>x.id!==b.dataset.remove);renderFiles()});
-for(const k of ['format','bitrate','sampleRate','channels'])$('#'+k).onchange=e=>state[k]=e.target.value;$('#normalize').onchange=e=>state.normalize=e.target.checked;$('#trimStart').oninput=e=>state.trimStart=e.target.value;$('#trimEnd').oninput=e=>state.trimEnd=e.target.value;
-async function initEngine(){if(loaded)return;$('#engineStatus').innerHTML='<span class="status-dot loading"></span><span>กำลังโหลด Audio Engine...</span>';$('#progressWrap').hidden=false;$('#progressLabel').textContent='ดาวน์โหลด FFmpeg WebAssembly';try{ffmpeg=new FFmpeg();ffmpeg.on('progress',({progress})=>{const p=Math.max(0,Math.min(99,Math.round(progress*100)));$('#progressBar').style.width=p+'%';$('#progressPct').textContent=p+'%'});const base='https://unpkg.com/@ffmpeg/core@0.12.10/dist/umd';await ffmpeg.load({coreURL:await toBlobURL(base+'/ffmpeg-core.js','text/javascript'),wasmURL:await toBlobURL(base+'/ffmpeg-core.wasm','application/wasm')});loaded=true;$('#engineStatus').innerHTML='<span class="status-dot ready"></span><span>Audio Engine พร้อมใช้งาน</span>';$('#progressWrap').hidden=true;toast('Audio Engine พร้อมแล้ว')}catch(err){$('#engineStatus').innerHTML='<span class="status-dot error"></span><span>โหลด Engine ไม่สำเร็จ</span>';$('#progressLabel').textContent='โหลด Engine ไม่สำเร็จ — ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่';throw err}}
-function argsFor(input,out){const ext=state.format;let args=['-i',input];if(state.trimStart)args.push('-ss',String(state.trimStart));if(state.trimEnd){const start=Number(state.trimStart||0),end=Number(state.trimEnd);if(end<=start)throw new Error('เวลาสิ้นสุดต้องมากกว่าเวลาเริ่มต้น');args.push('-t',String(end-start))}args.push('-vn','-ar',state.sampleRate,'-ac',state.channels);if(state.normalize)args.push('-af','loudnorm');if(['mp3','mp2'].includes(ext)){args.push('-b:a',state.bitrate);if(ext==='mp3')args.push('-codec:a','libmp3lame')}else if(ext==='aac'||ext==='m4a'||ext==='m4r'){args.push('-b:a',state.bitrate);if(ext==='aac')args.push('-f','adts')}else if(ext==='ogg'||ext==='oga'){args.push('-c:a','libvorbis','-q:a','5')}else if(ext==='opus'){args.push('-c:a','libopus','-b:a',state.bitrate)}else if(ext==='flac'){args.push('-c:a','flac')}else if(ext==='wav'){args.push('-c:a','pcm_s16le')}else if(ext==='aiff'){args.push('-c:a','pcm_s16be')}else if(ext==='ac3'){args.push('-c:a','ac3','-b:a',state.bitrate)}else if(ext==='amr'){args.push('-ar','8000','-ac','1','-c:a','libopencore_amrnb','-b:a','12.2k')}else if(ext==='caf'){args.push('-c:a','pcm_s16le')}else if(ext==='wma'){args.push('-c:a','wmav2','-b:a',state.bitrate)}args.push(out);return args}
-$('#convertBtn').onclick=async()=>{if(busy)return;busy=true;renderFiles();$('#convertBtn').disabled=true;$('#progressWrap').hidden=false;try{await initEngine();const todo=files.filter(x=>x.status==='ready');for(let i=0;i<todo.length;i++){const item=todo[i];item.status='working';renderFiles();$('#progressLabel').textContent=`กำลังแปลง ${i+1}/${todo.length}: ${item.file.name}`;$('#progressPct').textContent='0%';$('#progressBar').style.width='0%';const input='input_'+i+'_'+item.file.name.replace(/[^a-zA-Z0-9._-]/g,'_');const out='output_'+i+'.'+state.format;await ffmpeg.writeFile(input,new Uint8Array(await item.file.arrayBuffer()));try{await ffmpeg.exec(argsFor(input,out));const data=await ffmpeg.readFile(out);item.output=new Blob([data.buffer],{type:mime[state.format]||'application/octet-stream'});item.outputName=item.file.name.replace(/\.[^.]+$/,'')+'.'+state.format;item.status='done'}catch(err){item.status='error';item.error=String(err.message||err)}finally{try{await ffmpeg.deleteFile(input)}catch{}try{await ffmpeg.deleteFile(out)}catch{}}renderFiles()}$('#progressBar').style.width='100%';$('#progressPct').textContent='100%';$('#progressLabel').textContent='ดำเนินการเสร็จแล้ว';renderResults();toast('แปลงไฟล์เสร็จแล้ว')}catch(err){toast('เกิดข้อผิดพลาด: '+(err.message||err));console.error(err)}finally{busy=false;renderFiles();setTimeout(()=>{$('#progressWrap').hidden=true},1600)}};
-function renderResults(){const done=files.filter(x=>x.status==='done');$('#resultPanel').hidden=!done.length;$('#resultList').innerHTML=done.map(x=>`<div class="result-row"><div class="file-type success"><i data-lucide="check"></i></div><div class="file-info"><b>${esc(x.outputName)}</b><small>${fmtSize(x.output.size)}</small></div><a class="download-btn" href="${URL.createObjectURL(x.output)}" download="${esc(x.outputName)}"><i data-lucide="download"></i> Download</a></div>`).join('');$('#zipBtn').hidden=done.length<2;icons()}
-$('#zipBtn').onclick=async()=>{const zip=new JSZip();files.filter(x=>x.status==='done').forEach(x=>zip.file(x.outputName,x.output));const blob=await zip.generateAsync({type:'blob'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='audio-studio-files.zip';a.click();URL.revokeObjectURL(a.href)};
-$('#aboutBtn').onclick=()=>$('#aboutDialog').showModal();$('#closeDialog').onclick=$('#okDialog').onclick=()=>$('#aboutDialog').close();icons();
+function render() {
+  $('fileCount').textContent=state.files.length;
+  $('emptyQueue').style.display=state.files.length?'none':'flex';
+  $('fileList').innerHTML='';
+  state.files.forEach(item=>{
+    const row=document.createElement('div'); row.className='file-item';
+    const icon=document.createElement('div'); icon.className='file-icon'; icon.textContent='♫';
+    const info=document.createElement('div'); info.className='file-info';
+    const name=document.createElement('b'); name.textContent=item.file.name;
+    const meta=document.createElement('small'); meta.textContent=`${fmtSize(item.file.size)} · ${ext(item.file.name).toUpperCase() || 'AUDIO'}`;
+    const bar=document.createElement('div'); bar.className='progress'; const fill=document.createElement('span'); fill.style.width=`${item.progress}%`; bar.append(fill);
+    info.append(name,meta,bar);
+    const status=document.createElement('div'); status.className='file-status'+(item.status==='Done'?' done':item.status==='Error'?' error':''); status.textContent=item.status==='Error'?'Failed':item.status==='Done'?'Ready ↓':item.status==='Converting'?`${item.progress}%`:item.status;
+    row.append(icon,info,status); $('fileList').append(row);
+  });
+  const done=state.files.filter(f=>f.status==='Done').length;
+  $('queueSummary').textContent=state.files.length?`${done} / ${state.files.length} converted`:'ยังไม่มีไฟล์ในคิว';
+  $('convertBtn').disabled=!state.files.some(f=>f.status==='Ready'||f.status==='Error')||state.busy;
+  $('zipBtn').disabled=!state.files.some(f=>f.status==='Done')||state.busy;
+  $('convertBtn').innerHTML=state.busy?'Converting… <span>◌</span>':'Convert files <span>→</span>';
+}
+
+async function loadEngine() {
+  if (state.ffmpeg?.loaded) return state.ffmpeg;
+  if (state.loading) return state.loading;
+  state.loading=(async()=>{
+    toast('กำลังโหลด Audio Engine ครั้งแรก อาจใช้เวลาสักครู่…');
+    const ffmpeg=new FFmpeg();
+    ffmpeg.on('progress', ({progress})=>{ if(state.current) { state.current.progress=Math.max(1,Math.min(99,Math.round(progress*100))); render(); }});
+    const base='https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd';
+    await ffmpeg.load({coreURL:await toBlobURL(`${base}/ffmpeg-core.js`,'text/javascript'),wasmURL:await toBlobURL(`${base}/ffmpeg-core.wasm`,'application/wasm')});
+    state.ffmpeg=ffmpeg; return ffmpeg;
+  })();
+  try{return await state.loading;}finally{state.loading=null;}
+}
+function outputArgs(format) {
+  const args=['-vn'];
+  const sr=Number($('sampleRate').value); if(sr) args.push('-ar',String(sr));
+  const ch=Number($('channels').value); if(ch) args.push('-ac',String(ch));
+  if($('normalize').checked) args.push('-af','loudnorm=I=-16:TP=-1.5:LRA=11');
+  const start=Number($('startAt').value); const end=Number($('endAt').value);
+  if(Number.isFinite(start)&&start>0) args.push('-ss',String(start));
+  if(Number.isFinite(end)&&end>0&&end>start) args.push('-t',String(end-start));
+  const bitrate=$('bitrate').value;
+  if(format==='mp3'||format==='m4a'||format==='aac'||format==='ogg'||format==='opus'||format==='wma'||format==='ac3'||format==='mp2'||format==='webm') {
+    if(bitrate!=='Auto') args.push('-b:a',`${bitrate}k`);
+  }
+  if(format==='mp3') args.push('-id3v2_version','3');
+  args.push('-c:a',encoders[format],'-f',format==='m4a'?'ipod':format);
+  return args;
+}
+async function convertLocal(item, format) {
+  const ff=await loadEngine(); state.current=item;
+  const input=`input_${item.id.replaceAll('-','')}.${ext(item.file.name)||'dat'}`;
+  const output=`output_${item.id.replaceAll('-','')}.${format}`;
+  await ff.writeFile(input,await fetchFile(item.file));
+  const args=['-i',input,...outputArgs(format),output];
+  const code=await ff.exec(args);
+  if(code!==0) throw new Error('ไฟล์นี้อาจใช้ codec ที่ Audio Engine ในเบราว์เซอร์ไม่รองรับ ลองใช้ Audio Worker');
+  const data=await ff.readFile(output);
+  const blob=new Blob([data.buffer],{type:mime[format]||'application/octet-stream'});
+  await ff.deleteFile(input).catch(()=>{}); await ff.deleteFile(output).catch(()=>{});
+  return blob;
+}
+async function convertServer(item, format, workerUrl) {
+  const url=workerUrl.replace(/\/$/,'')+'/convert';
+  const form=new FormData(); form.append('file',item.file); form.append('format',format);
+  form.append('bitrate',$('bitrate').value); form.append('sampleRate',$('sampleRate').value); form.append('channels',$('channels').value);
+  form.append('normalize',$('normalize').checked?'true':'false'); form.append('startAt',$('startAt').value||''); form.append('endAt',$('endAt').value||'');
+  const response=await fetch(url,{method:'POST',body:form});
+  if(!response.ok) { let message=`Audio Worker error (${response.status})`; try{const j=await response.json();message=j.error||message;}catch{} throw new Error(message); }
+  return await response.blob();
+}
+async function runConversions() {
+  if(state.busy)return; state.busy=true; render();
+  const format=$('format').value; const worker=$('workerUrl').value.trim();
+  for(const item of state.files.filter(f=>f.status==='Ready'||f.status==='Error')) {
+    item.status='Converting'; item.progress=1; item.error=null; render();
+    try {
+      const useServer=item.file.size>MAX_LOCAL_BYTES && worker;
+      if(item.file.size>MAX_LOCAL_BYTES&&!worker) toast('ไฟล์เกิน 50 MB: กำลังลองแปลงในเครื่อง อาจใช้หน่วยความจำสูง');
+      item.result=useServer?await convertServer(item,format,worker):await convertLocal(item,format);
+      item.outputName=`${safeName(item.file.name)}.${format}`; item.status='Done'; item.progress=100;
+      saveHistory(item,format);
+    } catch(err) { item.status='Error'; item.error=err?.message||'Conversion failed'; console.error(err); }
+    render();
+  }
+  state.current=null; state.busy=false; render();
+  const failed=state.files.filter(f=>f.status==='Error').length;
+  toast(failed?`แปลงเสร็จ แต่มี ${failed} ไฟล์ที่ไม่สำเร็จ`:'แปลงไฟล์เสร็จแล้ว');
+  state.files.filter(f=>f.status==='Done'&&!f.downloaded).forEach((f)=>download(f.result,f.outputName));
+}
+function download(blob,name) { const a=document.createElement('a');const url=URL.createObjectURL(blob);a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000); }
+function saveHistory(item,format) { try { const key='audio-studio-history';const old=JSON.parse(localStorage.getItem(key)||'[]');old.unshift({name:item.file.name,format,size:item.file.size,date:new Date().toISOString()});localStorage.setItem(key,JSON.stringify(old.slice(0,30))); }catch{} }
+
+$('browseBtn').addEventListener('click',e=>{e.stopPropagation();$('fileInput').click();});
+$('dropzone').addEventListener('click',e=>{if(e.target.closest('button'))return;$('fileInput').click();});
+$('dropzone').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('fileInput').click();}});
+$('fileInput').addEventListener('change',e=>{addFiles(e.target.files);e.target.value='';});
+$('dropzone').addEventListener('dragover',e=>{e.preventDefault();$('dropzone').classList.add('dragover');});
+$('dropzone').addEventListener('dragleave',()=>$('dropzone').classList.remove('dragover'));
+$('dropzone').addEventListener('drop',e=>{e.preventDefault();$('dropzone').classList.remove('dragover');addFiles(e.dataTransfer.files);});
+$('convertBtn').addEventListener('click',runConversions);
+$('zipBtn').addEventListener('click',async()=>{const completed=state.files.filter(f=>f.status==='Done'&&f.result);if(!completed.length)return;const zip=new JSZip();completed.forEach(f=>zip.file(f.outputName,f.result));const blob=await zip.generateAsync({type:'blob'});download(blob,'audio-studio-converted.zip');toast('สร้าง ZIP เรียบร้อยแล้ว');});
+$('clearBtn').addEventListener('click',()=>{if(state.busy)return;state.files=[];render();});
+$('themeToggle').addEventListener('click',()=>document.body.classList.toggle('light'));
+$('year').textContent=new Date().getFullYear();
+render();

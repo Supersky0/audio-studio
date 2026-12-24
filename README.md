@@ -1,42 +1,61 @@
-# Audio Studio — Local Edition
+# Audio Studio
 
-A browser-based audio converter using FFmpeg.wasm. Audio files are processed locally in the browser and are not uploaded to an Audio Studio backend. The FFmpeg WebAssembly engine is downloaded from unpkg on first use, so an internet connection is required to initialize it.
+Dark-mode, personal audio converter with a hybrid processing strategy:
 
-## Features
-- Multi-file queue and batch conversion
-- Output formats: MP3, WAV, M4A, AAC, FLAC, OGG, OPUS, WMA, AIFF, AMR, AC3, M4R, MP2, OGA, CAF
-- Bitrate, sample rate, mono/stereo, loudness normalization and optional trim
-- Individual downloads and ZIP export
-- Dark responsive interface
+- **Local browser conversion:** FFmpeg.wasm for smaller files (default threshold: 50 MB). Files stay in the browser.
+- **Your own server worker:** optional Dockerized FFmpeg service for larger files. Set its URL in the UI; files are sent only to that URL.
+- Batch queue, common audio formats, bitrate/sample-rate/channel settings, loudness normalization, trim start/end, and ZIP export and automatic individual downloads.
 
-## Requirements
-- Node.js 20+
-- Modern browser (Chrome or Edge recommended)
+## Formats
+
+MP3, WAV, M4A, AAC, FLAC, OGG, OPUS, AIFF, WMA, AMR, AC3, MP2, CAF, WEBM, MKA.
+
+Codec support differs between the FFmpeg.wasm core bundled from the public core build and the full FFmpeg binary in the Docker worker. If a format fails locally, use the worker URL.
 
 ## Run locally
+
+Requirements: Node.js 20+
+
 ```bash
 npm install
 npm run dev
 ```
-Open the local URL shown by Vite.
 
-## Production build
+Open the URL printed by Vite. The first local conversion downloads the FFmpeg WebAssembly core from unpkg and can take a little while. An internet connection is required for that first load unless you self-host the FFmpeg core assets.
+
+## Deploy the frontend to Vercel
+
+1. Push this project to a GitHub repository.
+2. In Vercel, choose **Add New → Project** and import the repository.
+3. Framework preset: **Vite**. Build command: `npm run build`. Output directory: `dist`.
+4. Deploy. No environment variables are required for local/browser conversion.
+5. Open the deployed site. Small files are processed in the browser.
+
+`vercel.json` includes SPA fallback rewrites. The optional worker is deliberately separate: Vercel serverless functions are not a good place to run long FFmpeg jobs or accept very large uploads.
+
+## Enable hybrid server conversion
+
+Deploy the worker on a container host that supports Docker (for example, a VPS or a container platform):
+
 ```bash
-npm run build
-npm run preview
+cd worker
+docker build -t audio-studio-worker .
+docker run -d --name audio-studio-worker -p 8080:8080 \
+  -e PORT=8080 \
+  -e MAX_FILE_MB=1024 \
+  -e ALLOWED_ORIGIN=https://YOUR-VERCEL-DOMAIN.vercel.app \
+  --restart unless-stopped audio-studio-worker
 ```
-The static production site is generated in `dist/`.
 
-## Deploy to Vercel
-1. Push this folder to a GitHub repository.
-2. Import the repository at https://vercel.com/new.
-3. Framework preset: Vite; Build command: `npm run build`; Output directory: `dist`.
-4. Deploy.
+Put the worker behind HTTPS using your host's domain/reverse proxy. Test `https://YOUR-WORKER-DOMAIN/health`, then paste `https://YOUR-WORKER-DOMAIN` into **Your Audio Worker URL** in the website. Do not expose an HTTP worker to a public HTTPS website; browsers will block mixed content.
 
-The app uses the single-thread FFmpeg core and does not require cross-origin isolation headers. No server worker, Docker service, environment variable or API key is needed.
+For multiple allowed frontend origins, set `ALLOWED_ORIGIN` to a comma-separated list. Do not leave `*` for a public production deployment. Add authentication/rate limiting before exposing a worker to the public internet. Set `MAX_FILE_MB` conservatively to match available RAM and disk.
 
-## Important codec notes
-FFmpeg.wasm capabilities depend on the compiled core. Some output codecs (notably AMR, WMA, AC3, and some container/codec combinations) may not be present in the selected core build. The UI exposes common targets, but actual availability must be tested in the browser. If a format is unsupported, the conversion will show an error rather than silently uploading the file elsewhere. Browser memory limits also make very large files unsuitable; use smaller files for best results.
+## Notes / limitations
 
-## Privacy
-Source files are read by the browser and written to the FFmpeg WebAssembly virtual filesystem. No upload endpoint exists in this project. The FFmpeg engine itself is fetched from unpkg when first initialized.
+- Browser FFmpeg needs significant RAM; large files may fail on phones or low-memory devices. The app attempts server conversion for files over 50 MB only when a worker URL is configured.
+- A worker URL is optional. If no worker is configured, larger files are still attempted locally and may run out of memory.
+- The worker runs full FFmpeg, but some encoders (notably AMR) may not be compiled into every FFmpeg distribution. Check `ffmpeg -encoders` on your host if a format fails.
+- This is a personal-use starter project, not a hardened public multi-tenant conversion service. Before public use, add authentication, rate limiting, request timeouts, job quotas, and abuse controls.
+- Successful files download individually when conversion completes; use the ZIP button to package all completed results.
+- The UI stores a small conversion history (filenames, output format, file size, timestamp) in localStorage. It does not store the audio content.
